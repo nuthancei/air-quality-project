@@ -264,7 +264,7 @@ The solution consists of modular, idempotent Databricks notebooks located in the
 ### 7. Complete Pipeline Orchestrator: `06_run_complete_pipeline.py`
 - Exposes `catalog_name` and `timeout_seconds_per_step` widget parameters.
 - Sequentially executes the full 7-step pipeline end-to-end:
-  `00_upload_data_to_volumes` $\rightarrow$ `setup_air_quality_catalog` $\rightarrow$ `01_bronze_ingestion` $\rightarrow$ `02_silver_transformations` $\rightarrow$ `03_gold_aqi_calculation` $\rightarrow$ `04_integration_tests` $\rightarrow$ `07_create_dashboard`.
+  `00_setup_unity_catalog` $\rightarrow$ `00_upload_data_to_volumes` $\rightarrow$ `01_bronze_ingestion` $\rightarrow$ `02_silver_transformations` $\rightarrow$ `03_gold_aqi_calculation` $\rightarrow$ `04_integration_tests` $\rightarrow$ `07_create_dashboard`.
 - Features real-time stage progress logging, elapsed duration metrics, error trapping with failure diagnostics, and a tabular summary report.
 - Exits with structured JSON status and the deployed AI/BI Dashboard URL via `dbutils.notebook.exit`.
 
@@ -389,8 +389,8 @@ dbutils.notebook.run(
 ```
 
 The orchestrator executes:
-1. `00_upload_data_to_volumes` (copies CSVs to `/Volumes/<catalog>/bronze/landing_files/`)
-2. `setup_air_quality_catalog` (initializes catalog, schemas, and volumes)
+1. `00_setup_unity_catalog` (initializes catalog, schemas, and volumes)
+2. `00_upload_data_to_volumes` (copies CSVs to `/Volumes/<catalog>/bronze/landing_files/`)
 3. `01_bronze_ingestion` (Auto Loader streaming ingestion into `bronze.readings_raw`)
 4. `02_silver_transformations` (standardization, validation, hourly aggregation)
 5. `03_gold_aqi_calculation` (regulatory rolling averages & CPCB AQI computation)
