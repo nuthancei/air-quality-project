@@ -1,0 +1,5 @@
+Station ID, State, City, Station Name, Timestamp, PM2.5, PM10, NO2, NH3, SO2, CO, Ozone
+ito, Delhi, Delhi, ITO CPCB, 2024-01-01 00:00:00, 142.3, 245.6, 58.7, 34.2, 14.1, 1.8, 22.5
+ito, Delhi, Delhi, ITO CPCB, 2024-01-01 00:15:00, 140.1, 241.2, 57.5, 33.8, 13.9, 1.7, 22.1
+ito, Delhi, Delhi, ITO CPCB, 2024-01-01 00:30:00, 138.5, 238.0, 56.2, 33.1, 13.6, 1.7, 21.8
+ito, Delhi, Delhi, ITO CPCB, 2024-01-01 00:45:00, 136.2, 234.5, 55.4, 32.7, 13.4, 1.6, 21.4

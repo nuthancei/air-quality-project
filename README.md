@@ -11,11 +11,16 @@ A production-grade lakehouse data pipeline on Databricks and Delta Lake implemen
 - [Architecture](#architecture)
   - [Medallion Lakehouse Model](#medallion-lakehouse-model)
   - [Unity Catalog Hierarchy](#unity-catalog-hierarchy)
+- [Data Management & Data Folder Structure](#data-management--data-folder-structure)
 - [Notebooks Description & Pipeline Flow](#notebooks-description--pipeline-flow)
   - [0. Setup: `setup_air_quality_catalog.py`](#0-setup-setup_air_quality_catalogpy)
-  - [1. Bronze Layer: `01_bronze_ingestion.py`](#1-bronze-layer-01_bronze_ingestionpy)
-  - [2. Silver Layer: `02_silver_transformations.py`](#2-silver-layer-02_silver_transformationspy)
-  - [3. Gold Layer: `03_gold_aqi_calculation.py`](#3-gold-layer-03_gold_aqi_calculationpy)
+  - [1. Data Upload: `00_upload_data_to_volumes.py`](#1-data-upload-00_upload_data_to_volumespy)
+  - [2. Bronze Layer: `01_bronze_ingestion.py`](#2-bronze-layer-01_bronze_ingestionpy)
+  - [3. Silver Layer: `02_silver_transformations.py`](#3-silver-layer-02_silver_transformationspy)
+  - [4. Gold Layer: `03_gold_aqi_calculation.py`](#4-gold-layer-03_gold_aqi_calculationpy)
+  - [5. Integration Tests: `04_integration_tests.py`](#5-integration-tests-04_integration_testspy)
+  - [6. Databricks Job Creation: `05_create_databricks_job.py`](#6-databricks-job-creation-05_create_databricks_jobpy)
+  - [7. Complete Pipeline Orchestrator: `06_run_complete_pipeline.py`](#7-complete-pipeline-orchestrator-06_run_complete_pipelinepy)
 - [CPCB AQI Methodology](#cpcb-aqi-methodology)
   - [Sub-Index Calculation Formula](#sub-index-calculation-formula)
   - [Pollutant Averaging Windows & Thresholds](#pollutant-averaging-windows--thresholds)
@@ -146,9 +151,48 @@ catalog: air_quality
 
 ---
 
+## Data Management & Data Folder Structure
+
+The project includes pre-configured station CSV data files under the `data/` directory representing the 6 target CAAQMS monitoring stations in Delhi for 2024-2025:
+
+```
+data/
+├── anand_vihar_2024_25.csv
+├── ito_2024_25.csv
+├── shadipur_2024_25.csv
+├── ihbas_2024_25.csv
+├── sirifort_2024_25.csv
+└── sri_aurobindo_marg_2024_25.csv
+```
+
+### Standardized CSV Schema & Headers
+
+Each station data file follows the standard format required by the Bronze ingestion layer:
+
+```csv
+Station ID, State, City, Station Name, Timestamp, PM2.5, PM10, NO2, NH3, SO2, CO, Ozone
+```
+
+| Field Name | Description | Example Value |
+| :--- | :--- | :--- |
+| `Station ID` | Station identifier matching `silver.dim_station` | `anand_vihar`, `ito`, `shadipur`, `ihbas`, `sirifort`, `sri_aurobindo_marg` |
+| `State` | State / National Capital Territory | `Delhi` |
+| `City` | City name | `Delhi` |
+| `Station Name` | Full station description and operating authority | `Anand Vihar DPCC`, `ITO CPCB` |
+| `Timestamp` | Sensor observation time (15-minute resolution) | `2024-01-01 00:00:00` |
+| `PM2.5` | Particulate matter $\le 2.5\,\mu\text{m}$ concentration ($\mu\text{g/m}^3$) | `185.4` |
+| `PM10` | Particulate matter $\le 10\,\mu\text{m}$ concentration ($\mu\text{g/m}^3$) | `312.8` |
+| `NO2` | Nitrogen Dioxide concentration ($\mu\text{g/m}^3$) | `68.2` |
+| `NH3` | Ammonia concentration ($\mu\text{g/m}^3$) | `42.1` |
+| `SO2` | Sulfur Dioxide concentration ($\mu\text{g/m}^3$) | `18.5` |
+| `CO` | Carbon Monoxide concentration ($\text{mg/m}^3$) | `2.1` |
+| `Ozone` | Ground-level Ozone concentration ($\mu\text{g/m}^3$) | `28.4` |
+
+---
+
 ## Notebooks Description & Pipeline Flow
 
-The solution consists of four idempotent Databricks notebooks located in the `notebooks/` directory.
+The solution consists of modular, idempotent Databricks notebooks located in the `notebooks/` directory. All notebooks expose a `catalog_name` widget parameter to support dynamic environments.
 
 ### 0. Setup: `setup_air_quality_catalog.py`
 - Initializes the Unity Catalog database catalog (`air_quality`).
@@ -158,7 +202,14 @@ The solution consists of four idempotent Databricks notebooks located in the `no
   - `/Volumes/<catalog>/ops/checkpoints`: Persistent storage for Structured Streaming checkpoints.
 - All statements use `CREATE ... IF NOT EXISTS` for safe re-execution.
 
-### 1. Bronze Layer: `01_bronze_ingestion.py`
+### 1. Data Upload: `00_upload_data_to_volumes.py`
+- Exposes `catalog_name` widget parameter (default: `air_quality`).
+- Discovers CSV files in the project `data/` folder.
+- Copies the CSV files into the Unity Catalog managed volume `/Volumes/<catalog_name>/bronze/landing_files/` using `dbutils.fs.cp`.
+- Validates successful transfer of all 6 station files and provides error tracking.
+
+### 2. Bronze Layer: `01_bronze_ingestion.py`
+- Exposes `catalog_name` widget parameter.
 - **Operations Metadata (`ops.column_mapping`)**: Creates and populates the column mapping configuration table with 8 target entries (PM2.5, PM10, NO2, NH3, SO2, CO, Ozone, and Timestamp) using Delta `MERGE`.
 - **Auto Loader Ingestion (`bronze.readings_raw`)**:
   - Uses Databricks Auto Loader (`cloudFiles` with format `csv`).
@@ -167,7 +218,8 @@ The solution consists of four idempotent Databricks notebooks located in the `no
   - Appends audit lineage: `_source_file` (from `_metadata.file_path`) and `_ingested_at` timestamp.
   - Uses `trigger(availableNow=True)` for cost-effective micro-batch execution and records checkpoints in `ops/checkpoints/bronze_readings_raw/`.
 
-### 2. Silver Layer: `02_silver_transformations.py`
+### 3. Silver Layer: `02_silver_transformations.py`
+- Exposes `catalog_name` widget parameter.
 - **Station Dimension (`silver.dim_station`)**: Creates and upserts the 6 Delhi monitoring stations with official agency and latitude/longitude coordinates.
 - **Quarantine Handling (`silver.quarantine`)**: Isolates records with unparseable timestamps, non-numeric values, or rescued malformed data for audit without breaking the pipeline.
 - **15-Minute Standardization (`silver.readings_15min`)**:
@@ -178,25 +230,42 @@ The solution consists of four idempotent Databricks notebooks located in the `no
   - Performs sensor data quality validation:
     - `MISSING`: Value is null or empty.
     - `NEGATIVE`: Value is strictly negative ($< 0$).
-    - `ABOVE_RANGE`: Value exceeds physical plausibility (e.g., $\text{PM2.5} > 1000\,\mu\text{g/m}^3$, $\text{CO} > 100\,\text{mg/m}^3$, $\text{Ozone} > 1000\,\mu\text{g/m}^3$).
-    - `STUCK`: Consecutive repeated values across $\ge 3$ consecutive 15-minute readings (identified using `lag()` window functions).
+    - `ABOVE_RANGE`: Value exceeds physical plausibility.
+    - `STUCK`: Consecutive repeated values across $\ge 3$ consecutive 15-minute readings.
     - `OK`: Valid reading passing all sanity checks.
   - Upserts into `silver.readings_15min` partitioned by `DATE(reading_ts)`.
 - **Hourly Aggregation (`silver.readings_hourly`)**:
   - Groups 15-minute data by `station_id`, `hour_start`, and `pollutant`.
   - Enforces the **completeness threshold**: requires at least 3 valid observations (`quality_flag == 'OK'`) out of the 4 theoretical 15-minute intervals in an hour.
   - Aggregates `avg_value`, `min_value`, `max_value`, `reading_count`, and `valid_reading_count`.
-  - Flags aggregated records as `OK` or `INSUFFICIENT_DATA`.
   - Upserts into `silver.readings_hourly` partitioned by `DATE(hour_start)`.
 
-### 3. Gold Layer: `03_gold_aqi_calculation.py`
+### 4. Gold Layer: `03_gold_aqi_calculation.py`
+- Exposes `catalog_name` widget parameter.
 - **CPCB Breakpoints Reference (`gold.aqi_breakpoints`)**: Defines regulatory breakpoints across all 7 pollutants and all 6 standard CPCB bands (`Good`, `Satisfactory`, `Moderate`, `Poor`, `Very Poor`, `Severe`).
 - **Hourly AQI & Sub-Index Calculation (`gold.aqi_hourly`)**:
   - Calculates rolling averages according to CPCB regulations:
-    - **24-hour rolling average** for PM2.5, PM10, NO2, SO2, and NH3 (requires $\ge 16$ valid hourly readings in the preceding 24 hours).
-    - **8-hour rolling average** for CO and O3 (requires $\ge 6$ valid hourly readings in the preceding 8 hours).
+    - **24-hour rolling average** for PM2.5, PM10, NO2, SO2, and NH3 ($\ge 16$ valid hourly readings required).
+    - **8-hour rolling average** for CO and O3 ($\ge 6$ valid hourly readings required).
   - Calculates sub-indices via linear interpolation against breakpoint ranges.
-  - Enforces the **CPCB AQI Validity Rule**: An overall AQI is calculated **only if at least 3 pollutants are available**, and **at least one of them must be either PM2.5 or PM10**.
+  - Enforces CPCB AQI Validity Rule ($\ge 3$ pollutants with at least one PM metric).
+  - Determines overall AQI as $\max(\text{sub-indices})$ and flags dominant pollutant.
+- **Daily Peak AQI Summary (`gold.aqi_daily`)**, **Diurnal Profiles (`gold.hourly_pattern`)**, **Monthly Station Rankings (`gold.station_ranking`)**, and **Data Quality Tracking (`gold.data_quality`)**.
+
+### 5. Integration Tests: `04_integration_tests.py`
+- Exposes `catalog_name` widget parameter.
+- Runs 7 data quality gates verifying table schemas, primary key idempotency, sub-index formulas, quarantine isolation, and completeness ratios.
+
+### 6. Databricks Job Creation: `05_create_databricks_job.py`
+- Exposes `catalog_name` and `notebook_dir` widget parameters.
+- Uses Databricks REST API (Jobs 2.1) to create or update an automated multi-task Databricks workflow.
+
+### 7. Complete Pipeline Orchestrator: `06_run_complete_pipeline.py`
+- Exposes `catalog_name` and `timeout_seconds_per_step` widget parameters.
+- Sequentially executes the full pipeline end-to-end:
+  `00_upload_data_to_volumes` $\rightarrow$ `setup_air_quality_catalog` $\rightarrow$ `01_bronze_ingestion` $\rightarrow$ `02_silver_transformations` $\rightarrow$ `03_gold_aqi_calculation` $\rightarrow$ `04_integration_tests`.
+- Features real-time stage progress logging, elapsed duration metrics, error trapping with failure diagnostics, and a tabular summary report.
+- Exits with structured JSON status via `dbutils.notebook.exit`.
   - Determines the **overall AQI** as the maximum sub-index across valid pollutants:
     $$\text{AQI} = \max(I_{p_1}, I_{p_2}, \dots, I_{p_n})$$
   - Identifies the **dominant pollutant** responsible for the peak sub-index.
@@ -286,28 +355,66 @@ According to CPCB protocol:
 
 ### Execution Steps
 
-Execute the notebooks sequentially in Databricks:
+You can run the pipeline using either the complete automated orchestrator or step-by-step.
+
+#### Option A: End-to-End Execution (Recommended)
+
+Run `notebooks/06_run_complete_pipeline.py`. This orchestrates all 6 stages sequentially with progress tracking and validation:
+
+```python
+# In a Databricks Notebook or Workflow task:
+dbutils.notebook.run(
+    "notebooks/06_run_complete_pipeline",
+    timeout_seconds=3600,
+    arguments={"catalog_name": "air_quality"}
+)
+```
+
+The orchestrator executes:
+1. `00_upload_data_to_volumes` (copies CSVs to `/Volumes/<catalog>/bronze/landing_files/`)
+2. `setup_air_quality_catalog` (initializes catalog, schemas, and volumes)
+3. `01_bronze_ingestion` (Auto Loader streaming ingestion into `bronze.readings_raw`)
+4. `02_silver_transformations` (standardization, validation, hourly aggregation)
+5. `03_gold_aqi_calculation` (regulatory rolling averages & CPCB AQI computation)
+6. `04_integration_tests` (7 quality gates and idempotency checks)
+
+#### Option B: Step-by-Step Execution
+
+Execute the notebooks individually in Databricks:
 
 ```
 Step 1: setup_air_quality_catalog.py
         └── Initializes catalog, schemas, and volumes
 
-Step 2: 01_bronze_ingestion.py
+Step 2: 00_upload_data_to_volumes.py
+        └── Uploads station CSV files from data/ to /Volumes/<catalog>/bronze/landing_files/
+
+Step 3: 01_bronze_ingestion.py
         └── Ingests landing CSVs via Auto Loader into bronze.readings_raw
 
-Step 3: 02_silver_transformations.py
+Step 4: 02_silver_transformations.py
         └── Standardizes 15-min readings, quarantines anomalies, builds hourly aggregates
 
-Step 4: 03_gold_aqi_calculation.py
+Step 5: 03_gold_aqi_calculation.py
         └── Calculates CPCB rolling AQI, daily stats, diurnal patterns, rankings & data quality
+
+Step 6: 04_integration_tests.py
+        └── Runs automated tests and quality gates
 ```
 
-#### Uploading Sample Data
-Drop incoming raw CAAQMS CSV files into the landing volume:
-```bash
-# Using Databricks CLI:
-databricks fs cp ./sample_data/anand_vihar_2023.csv dbfs:/Volumes/air_quality/bronze/landing_files/anand_vihar.csv
-```
+#### Uploading Station Data to Volumes
+
+To upload station data from the repository `data/` folder to the landing volume:
+- **Using Databricks Notebook**: Run `notebooks/00_upload_data_to_volumes.py` with widget parameter `catalog_name`.
+- **Using Databricks CLI**:
+  ```bash
+  databricks fs cp ./data/anand_vihar_2024_25.csv dbfs:/Volumes/air_quality/bronze/landing_files/anand_vihar_2024_25.csv
+  databricks fs cp ./data/ito_2024_25.csv dbfs:/Volumes/air_quality/bronze/landing_files/ito_2024_25.csv
+  databricks fs cp ./data/shadipur_2024_25.csv dbfs:/Volumes/air_quality/bronze/landing_files/shadipur_2024_25.csv
+  databricks fs cp ./data/ihbas_2024_25.csv dbfs:/Volumes/air_quality/bronze/landing_files/ihbas_2024_25.csv
+  databricks fs cp ./data/sirifort_2024_25.csv dbfs:/Volumes/air_quality/bronze/landing_files/sirifort_2024_25.csv
+  databricks fs cp ./data/sri_aurobindo_marg_2024_25.csv dbfs:/Volumes/air_quality/bronze/landing_files/sri_aurobindo_marg_2024_25.csv
+  ```
 
 ### Parameterization
 

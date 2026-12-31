@@ -1,0 +1,5 @@
+Station ID, State, City, Station Name, Timestamp, PM2.5, PM10, NO2, NH3, SO2, CO, Ozone
+shadipur, Delhi, Delhi, Shadipur CPCB, 2024-01-01 00:00:00, 165.7, 278.4, 62.1, 38.6, 16.2, 1.9, 24.3
+shadipur, Delhi, Delhi, Shadipur CPCB, 2024-01-01 00:15:00, 163.4, 275.1, 61.2, 38.0, 15.9, 1.8, 23.9
+shadipur, Delhi, Delhi, Shadipur CPCB, 2024-01-01 00:30:00, 160.8, 271.8, 60.4, 37.5, 15.7, 1.8, 23.5
+shadipur, Delhi, Delhi, Shadipur CPCB, 2024-01-01 00:45:00, 158.3, 268.2, 59.8, 37.1, 15.4, 1.7, 23.1
