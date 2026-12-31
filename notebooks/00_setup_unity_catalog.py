@@ -63,7 +63,8 @@ try:
     CREATE CATALOG IF NOT EXISTS {catalog_name}
     COMMENT 'Delhi Air Quality Monitoring System'
     """)
-    print(f"✓ Catalog {catalog_name} ready")
+    print(f"✓ Catalog ready: {catalog_name}")
+    print("✓ Catalog ready")
 except Exception as e:
     raise RuntimeError(f"Failed to create or verify catalog '{catalog_name}': {e}")
 
@@ -89,7 +90,8 @@ for schema_name, comment in schemas:
         CREATE SCHEMA IF NOT EXISTS {full_schema_name}
         COMMENT '{comment}'
         """)
-        print(f"✓ Schema {schema_name} ready")
+        print(f"✓ Schema ready: {schema_name}")
+        print("✓ Schema ready")
     except Exception as e:
         raise RuntimeError(f"Failed to create or verify schema '{full_schema_name}': {e}")
 
@@ -125,7 +127,8 @@ for schema_name, volume_name, comment_tmpl in volumes:
 
         # Verify volume exists using DESCRIBE VOLUME
         spark.sql(f"DESCRIBE VOLUME {full_volume_name}").collect()
-        print(f"✓ Volume {volume_name} ready")
+        print(f"✓ Volume ready: {volume_name}")
+        print("✓ Volume ready")
     except Exception as e:
         raise RuntimeError(f"Failed to create or verify volume '{full_volume_name}': {e}")
 
