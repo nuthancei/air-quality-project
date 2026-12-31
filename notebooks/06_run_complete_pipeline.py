@@ -12,6 +12,7 @@
 # MAGIC 4. **Silver Transformations**: `02_silver_transformations` (cleansing, quality flagging, hourly aggregates)
 # MAGIC 5. **Gold Analytics & AQI**: `03_gold_aqi_calculation` (regulatory CPCB sub-index & AQI calculation)
 # MAGIC 6. **Integration Tests**: `04_integration_tests` (validates 7 data quality gates and idempotency)
+# MAGIC 7. **AI/BI Dashboard Creation**: `07_create_dashboard` (programmatically creates AI/BI Lakeview dashboard with 6 analytical views)
 # MAGIC 
 # MAGIC Features:
 # MAGIC - Parameterized with `catalog_name` widget
@@ -82,6 +83,12 @@ pipeline_stages = [
         "name": "Integration Tests",
         "notebook": "04_integration_tests",
         "description": "Execute 7 automated quality gates and idempotency tests"
+    },
+    {
+        "step": 7,
+        "name": "Create AI/BI Dashboard",
+        "notebook": "07_create_dashboard",
+        "description": "Programmatically create or update AI/BI Lakeview dashboard with 6 analytical views"
     }
 ]
 
@@ -151,6 +158,14 @@ for stage in pipeline_stages:
         print(f"✗ [{stage_name}] FAILED after {format_duration(stage_duration)}")
         print(f"  Error details: {error_message}")
         
+    dashboard_url = None
+    if stage_status == "SUCCESS" and notebook_name == "07_create_dashboard" and output_result:
+        try:
+            parsed_out = json.loads(output_result)
+            dashboard_url = parsed_out.get("dashboard_url")
+        except Exception:
+            pass
+
     results.append({
         "step": step_num,
         "stage": stage_name,
@@ -158,6 +173,8 @@ for stage in pipeline_stages:
         "status": stage_status,
         "duration_seconds": round(stage_duration, 2),
         "duration_formatted": format_duration(stage_duration),
+        "output": output_result,
+        "dashboard_url": dashboard_url,
         "error": error_message
     })
     
@@ -221,9 +238,13 @@ if pipeline_failed:
         "total_duration_seconds": round(overall_duration, 2)
     }))
 else:
-    print("\nAll pipeline stages and quality tests passed successfully!")
+    print("\nAll pipeline stages, quality tests, and dashboard deployment completed successfully!")
+    dashboard_info = next((r.get("dashboard_url") for r in results if r.get("notebook") == "07_create_dashboard" and r.get("dashboard_url")), None)
+    if dashboard_info:
+        print(f"Lakeview AI/BI Dashboard URL: {dashboard_info}")
     dbutils.notebook.exit(json.dumps({
         "status": "SUCCESS",
+        "dashboard_url": dashboard_info,
         "summary": results,
         "total_duration_seconds": round(overall_duration, 2)
     }))

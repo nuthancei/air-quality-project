@@ -21,6 +21,7 @@ A production-grade lakehouse data pipeline on Databricks and Delta Lake implemen
   - [5. Integration Tests: `04_integration_tests.py`](#5-integration-tests-04_integration_testspy)
   - [6. Databricks Job Creation: `05_create_databricks_job.py`](#6-databricks-job-creation-05_create_databricks_jobpy)
   - [7. Complete Pipeline Orchestrator: `06_run_complete_pipeline.py`](#7-complete-pipeline-orchestrator-06_run_complete_pipelinepy)
+  - [8. AI/BI Dashboard Creation: `07_create_dashboard.py`](#8-aibi-dashboard-creation-07_create_dashboardpy)
 - [CPCB AQI Methodology](#cpcb-aqi-methodology)
   - [Sub-Index Calculation Formula](#sub-index-calculation-formula)
   - [Pollutant Averaging Windows & Thresholds](#pollutant-averaging-windows--thresholds)
@@ -262,10 +263,27 @@ The solution consists of modular, idempotent Databricks notebooks located in the
 
 ### 7. Complete Pipeline Orchestrator: `06_run_complete_pipeline.py`
 - Exposes `catalog_name` and `timeout_seconds_per_step` widget parameters.
-- Sequentially executes the full pipeline end-to-end:
-  `00_upload_data_to_volumes` $\rightarrow$ `setup_air_quality_catalog` $\rightarrow$ `01_bronze_ingestion` $\rightarrow$ `02_silver_transformations` $\rightarrow$ `03_gold_aqi_calculation` $\rightarrow$ `04_integration_tests`.
+- Sequentially executes the full 7-step pipeline end-to-end:
+  `00_upload_data_to_volumes` $\rightarrow$ `setup_air_quality_catalog` $\rightarrow$ `01_bronze_ingestion` $\rightarrow$ `02_silver_transformations` $\rightarrow$ `03_gold_aqi_calculation` $\rightarrow$ `04_integration_tests` $\rightarrow$ `07_create_dashboard`.
 - Features real-time stage progress logging, elapsed duration metrics, error trapping with failure diagnostics, and a tabular summary report.
-- Exits with structured JSON status via `dbutils.notebook.exit`.
+- Exits with structured JSON status and the deployed AI/BI Dashboard URL via `dbutils.notebook.exit`.
+
+### 8. AI/BI Dashboard Creation: `07_create_dashboard.py`
+- Exposes `catalog_name` and optional `parent_path` widget parameters.
+- Uses the Databricks Lakeview Dashboards REST API (`POST /api/2.0/lakeview/dashboards`, `PATCH /api/2.0/lakeview/dashboards/{id}`) to programmatically deploy an interactive AI/BI dashboard reading directly from Gold Delta tables.
+- **Visualizations (6 Analytical Views)**:
+  1. **Latest AQI KPI Tiles per Station**: Station-level KPI counter cards with latest calculated AQI value, regulatory category badge, and observation date/timestamp.
+  2. **Daily AQI Multi-Station Line Chart**: Multi-series line chart tracking peak AQI over time by monitoring station with regulatory CPCB color thresholds.
+  3. **PM2.5 Diurnal Heatmap**: 2D heat matrix of PM2.5 concentrations mapped across hour of day (0–23) and month (1–12) to visualize traffic rush-hour spikes and winter inversion effects.
+  4. **Station Ranking Bar Chart**: Comparative ranking of stations for the selected period by average daily peak AQI.
+  5. **Stacked Bar Chart of Days by Dominant Pollutant**: Monthly breakdown of calendar days dominated by PM2.5, PM10, NO2, SO2, CO, O3, or NH3.
+  6. **Data Quality Audit Table**: Detailed sensor telemetry table monitoring valid readings, missing counts, negative counts, stuck sensors, and `ABOVE_RANGE` counts with percentage uptime.
+- **Interactive Global Filters**:
+  - Station selector filter (multi-select / dropdown by `station_id`).
+  - Date range filter (start and end dates for temporal scoping).
+- **Observability & Error Handling**:
+  - Idempotent creation/updating matching dashboard title (`Delhi Air Quality Monitoring - <catalog>`).
+  - Returns dashboard URL and deployment metadata via `dbutils.notebook.exit`.
   - Determines the **overall AQI** as the maximum sub-index across valid pollutants:
     $$\text{AQI} = \max(I_{p_1}, I_{p_2}, \dots, I_{p_n})$$
   - Identifies the **dominant pollutant** responsible for the peak sub-index.
@@ -359,7 +377,7 @@ You can run the pipeline using either the complete automated orchestrator or ste
 
 #### Option A: End-to-End Execution (Recommended)
 
-Run `notebooks/06_run_complete_pipeline.py`. This orchestrates all 6 stages sequentially with progress tracking and validation:
+Run `notebooks/06_run_complete_pipeline.py`. This orchestrates all 7 stages sequentially with progress tracking, validation, and dashboard deployment:
 
 ```python
 # In a Databricks Notebook or Workflow task:
@@ -377,6 +395,7 @@ The orchestrator executes:
 4. `02_silver_transformations` (standardization, validation, hourly aggregation)
 5. `03_gold_aqi_calculation` (regulatory rolling averages & CPCB AQI computation)
 6. `04_integration_tests` (7 quality gates and idempotency checks)
+7. `07_create_dashboard` (programmatic AI/BI dashboard creation via Lakeview REST API)
 
 #### Option B: Step-by-Step Execution
 
@@ -400,6 +419,9 @@ Step 5: 03_gold_aqi_calculation.py
 
 Step 6: 04_integration_tests.py
         └── Runs automated tests and quality gates
+
+Step 7: 07_create_dashboard.py
+        └── Deploys AI/BI Lakeview dashboard with 6 analytical views & filters
 ```
 
 #### Uploading Station Data to Volumes
