@@ -4,85 +4,33 @@
 # MAGIC %md
 # MAGIC # 00. Upload Station Data to Landing Volume
 # MAGIC 
-# MAGIC This notebook discovers raw CAAQMS CSV files in the project `data/` directory
-# MAGIC and copies them to the Unity Catalog landing volume:
+# MAGIC This notebook discovers raw CAAQMS CSV files in Databricks Workspace Files
+# MAGIC (`source_path` widget) and copies them to the Unity Catalog landing volume:
 # MAGIC `/Volumes/<catalog_name>/bronze/landing_files/` using `dbutils.fs.cp`.
-# MAGIC 
-# MAGIC Expected stations (6 files):
-# MAGIC - `anand_vihar_2024_25.csv`
-# MAGIC - `ito_2024_25.csv`
-# MAGIC - `shadipur_2024_25.csv`
-# MAGIC - `ihbas_2024_25.csv`
-# MAGIC - `sirifort_2024_25.csv`
-# MAGIC - `sri_aurobindo_marg_2024_25.csv`
-
-# COMMAND ----------
-
-import os
-import glob
 
 # COMMAND ----------
 
 # Widgets for parameterization
+default_source_path = "/Workspace/Users/[REDACTED_EMAIL]/.db_internal/genie/2b1a65e769b045bc8ab0a354a0ccfe8b/file_uploads/csv/"
+
 dbutils.widgets.text("catalog_name", "air_quality", "Catalog Name")
+dbutils.widgets.text("source_path", default_source_path, "Source Workspace Files Path")
+
 catalog_name = dbutils.widgets.get("catalog_name").strip()
+source_path = dbutils.widgets.get("source_path").strip()
+
+# Ensure source_path ends with trailing slash if necessary for directory listing
+if not source_path.endswith("/"):
+    source_path = f"{source_path}/"
 
 print(f"Target Catalog: {catalog_name}")
+print(f"Source Workspace Files Path: {source_path}")
 
 # COMMAND ----------
 
 # Destination path in Unity Catalog managed volume
 destination_volume_path = f"/Volumes/{catalog_name}/bronze/landing_files"
 print(f"Target landing volume: {destination_volume_path}")
-
-# COMMAND ----------
-
-# Candidate source directories for the data/ folder
-# Supports execution from Databricks Repos / Git folders, local filesystem, or DBFS mounts
-possible_source_dirs = [
-    os.path.abspath(os.path.join(os.getcwd(), "..", "data")),
-    os.path.abspath(os.path.join(os.getcwd(), "data")),
-    "/Workspace/Repos/data",
-    "/databricks/driver/data"
-]
-
-source_dir = None
-for candidate in possible_source_dirs:
-    if os.path.exists(candidate) and os.path.isdir(candidate):
-        csv_check = glob.glob(os.path.join(candidate, "*.csv"))
-        if len(csv_check) > 0:
-            source_dir = candidate
-            break
-
-if not source_dir:
-    # Fallback to relative data path
-    source_dir = os.path.abspath("data")
-
-print(f"Resolved source directory: {source_dir}")
-
-# COMMAND ----------
-
-# Expected station files
-expected_files = [
-    "anand_vihar_2024_25.csv",
-    "ito_2024_25.csv",
-    "shadipur_2024_25.csv",
-    "ihbas_2024_25.csv",
-    "sirifort_2024_25.csv",
-    "sri_aurobindo_marg_2024_25.csv",
-]
-
-# Discover available CSV files
-if os.path.exists(source_dir):
-    discovered_files = [f for f in os.listdir(source_dir) if f.endswith(".csv")]
-else:
-    discovered_files = []
-
-print(f"Discovered {len(discovered_files)} CSV files in '{source_dir}':")
-for f in discovered_files:
-    print(f"  - {f}")
-
-# COMMAND ----------
 
 # Ensure target landing volume directory exists
 try:
@@ -91,40 +39,55 @@ try:
 except Exception as e:
     print(f"Warning: Could not create/verify directory via dbutils: {e}")
 
-# Copy CSV files to Volume
+# COMMAND ----------
+
+# List all CSV files in the source_path directory using dbutils.fs.ls()
+print(f"Scanning for CSV files in: {source_path}")
+try:
+    dir_entries = dbutils.fs.ls(source_path)
+    csv_files = [f for f in dir_entries if f.name.endswith(".csv") and not f.isDir()]
+except Exception as e:
+    print(f"Error accessing source path '{source_path}': {e}")
+    raise e
+
+print(f"Discovered {len(csv_files)} CSV file(s) in source directory:")
+for f in csv_files:
+    print(f"  - {f.name} ({f.size} bytes)")
+
+# COMMAND ----------
+
+# Copy each CSV file to the landing volume
 successful_copies = []
 failed_copies = []
 
-files_to_copy = discovered_files if discovered_files else expected_files
-
-for filename in sorted(files_to_copy):
-    src_local_path = os.path.join(source_dir, filename)
+for file_info in sorted(csv_files, key=lambda x: x.name):
+    filename = file_info.name
+    src_path = file_info.path
     dest_path = f"{destination_volume_path}/{filename}"
-    
-    # Format source URI for dbutils:
-    # In Databricks, local driver filesystem paths can be addressed with file:/ URI
-    src_uri = f"file:{os.path.abspath(src_local_path)}" if os.path.exists(src_local_path) else f"file:{src_local_path}"
-    
-    print(f"Copying {filename} -> {dest_path}...")
+
+    print(f"Copying {filename} from Workspace Files to Volumes...")
     try:
-        dbutils.fs.cp(src_uri, dest_path, recurse=False)
+        dbutils.fs.cp(src_path, dest_path, overwrite=True)
         successful_copies.append(filename)
-        print(f"  ✓ Successfully copied: {filename}")
+        print(f"  ✓ Successfully copied: {filename} -> {dest_path}")
     except Exception as e:
         print(f"  ✗ Failed copying {filename}: {e}")
         failed_copies.append((filename, str(e)))
 
 # COMMAND ----------
 
-# Report summary
+# Print summary
 print("\n" + "=" * 60)
 print(f"UPLOAD SUMMARY - Catalog: {catalog_name}")
-print(f"Successful: {len(successful_copies)}/{len(files_to_copy)}")
+print(f"Total files found: {len(csv_files)}")
+print(f"Successfully copied: {len(successful_copies)}")
+print(f"Failures: {len(failed_copies)}")
+
 if failed_copies:
-    print(f"Failed: {len(failed_copies)}")
+    print("\nFailed files:")
     for f, err in failed_copies:
         print(f"  - {f}: {err}")
     raise RuntimeError(f"Failed to copy {len(failed_copies)} file(s) to volume.")
 else:
-    print("All station data files uploaded successfully!")
+    print("All discovered station CSV files copied successfully!")
 print("=" * 60)
