@@ -32,12 +32,16 @@ print(f"Source Workspace Files Path: {source_path}")
 destination_volume_path = f"/Volumes/{catalog_name}/bronze/landing_files"
 print(f"Target landing volume: {destination_volume_path}")
 
-# Ensure target landing volume directory exists
+# Pre-check: Verify the target volume path exists using dbutils.fs.ls() before attempting any file copies
 try:
-    dbutils.fs.mkdirs(destination_volume_path)
-    print(f"Verified landing directory: {destination_volume_path}")
+    dbutils.fs.ls(destination_volume_path)
+    print(f"✓ Verified target volume path exists and is accessible: {destination_volume_path}")
 except Exception as e:
-    print(f"Warning: Could not create/verify directory via dbutils: {e}")
+    print(f"ERROR: Volume path /Volumes/{catalog_name}/bronze/landing_files does not exist. Please run 00_setup_unity_catalog.py first.")
+    raise RuntimeError(
+        f"ERROR: Volume path /Volumes/{catalog_name}/bronze/landing_files does not exist. "
+        "Please run 00_setup_unity_catalog.py first."
+    ) from e
 
 # COMMAND ----------
 

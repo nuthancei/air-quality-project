@@ -6,8 +6,8 @@
 # MAGIC 
 # MAGIC This notebook orchestrates the end-to-end execution of the Delhi Air Quality Monitoring pipeline:
 # MAGIC 
-# MAGIC 1. **Data Upload**: `00_upload_data_to_volumes` (copies CSV files to Unity Catalog landing volume)
-# MAGIC 2. **Catalog Setup**: `setup_air_quality_catalog` (initializes catalog, schemas, tables, and volumes)
+# MAGIC 1. **Unity Catalog Setup**: `00_setup_unity_catalog` (initializes catalog, schemas, tables, and volumes)
+# MAGIC 2. **Data Upload**: `00_upload_data_to_volumes` (copies CSV files to Unity Catalog landing volume)
 # MAGIC 3. **Bronze Ingestion**: `01_bronze_ingestion` (Auto Loader raw streaming ingestion)
 # MAGIC 4. **Silver Transformations**: `02_silver_transformations` (cleansing, quality flagging, hourly aggregates)
 # MAGIC 5. **Gold Analytics & AQI**: `03_gold_aqi_calculation` (regulatory CPCB sub-index & AQI calculation)
@@ -50,15 +50,15 @@ print(f"Step Timeout: {timeout_seconds}s")
 pipeline_stages = [
     {
         "step": 1,
-        "name": "Data Upload to Volumes",
-        "notebook": "00_upload_data_to_volumes",
-        "description": "Copy raw CAAQMS CSV files to /Volumes/<catalog>/bronze/landing_files/"
+        "name": "Setup Unity Catalog",
+        "notebook": "00_setup_unity_catalog",
+        "description": "Initialize catalog, schemas (bronze, silver, gold, ops) and managed volumes"
     },
     {
         "step": 2,
-        "name": "Setup Unity Catalog",
-        "notebook": "setup_air_quality_catalog",
-        "description": "Initialize catalog, schemas (bronze, silver, gold, ops) and managed volumes"
+        "name": "Data Upload to Volumes",
+        "notebook": "00_upload_data_to_volumes",
+        "description": "Copy raw CAAQMS CSV files to /Volumes/<catalog>/bronze/landing_files/"
     },
     {
         "step": 3,
@@ -181,7 +181,12 @@ for stage in pipeline_stages:
     # Abort downstream stages if a critical upstream step fails
     if pipeline_failed:
         print(f"\nPipeline execution halted due to failure in stage {step_num}: {stage_name}")
+        if step_num == 1:
+            print("ERROR: Task 1 (Unity Catalog Setup) failed. Aborting pipeline; will not proceed to Task 2 (Data Upload).")
         break
+
+    if step_num == 1:
+        print("\nTask 1 completed successfully, proceeding to Task 2...")
 
 # Mark skipped stages if failure occurred early
 if pipeline_failed:
