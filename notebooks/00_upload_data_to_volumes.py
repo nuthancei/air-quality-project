@@ -22,53 +22,85 @@ print(f"Target Catalog: {catalog_name}")
 # Auto-detect source path if not explicitly provided
 if not source_path:
     print("No source_path widget provided. Auto-detecting source path for CSV files...")
-    current_user = spark.sql("SELECT current_user()").collect()[0][0]
-    print(f"Current user: {current_user}")
-
-    # Build candidate locations
-    candidate_locations = []
-
-    # Check for genie conversation folders under .db_internal/genie/
-    genie_base = f"/Workspace/Users/{current_user}/.db_internal/genie"
-    try:
-        genie_entries = dbutils.fs.ls(genie_base)
-        for entry in genie_entries:
-            conv_id = entry.name.rstrip("/")
-            candidate_locations.append(f"/Workspace/Users/{current_user}/.db_internal/genie/{conv_id}/file_uploads/csv/")
-    except Exception as e:
-        # If genie base directory is inaccessible, candidate list still checks direct or fallback paths
-        pass
-
-    # Standard candidate paths
-    candidate_locations.append(f"/Workspace/Users/{current_user}/file_uploads/csv/")
-    candidate_locations.append("/Workspace/Shared/file_uploads/csv/")
-
-    # Remove duplicates while preserving order
-    deduped_candidates = []
-    for loc in candidate_locations:
-        if loc not in deduped_candidates:
-            deduped_candidates.append(loc)
-
     detected_path = None
     attempted_paths = []
 
-    for path in deduped_candidates:
-        if not path.endswith("/"):
-            path = f"{path}/"
-        attempted_paths.append(path)
-        print(f"Checking for CSV files in: {path}")
+    # Location 1 (FIRST): Check Git repository data/ folder
+    try:
+        notebook_path = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()
+        if "/notebooks/" in notebook_path:
+            repo_root = notebook_path.split("/notebooks/")[0]
+        elif notebook_path.endswith("/notebooks"):
+            repo_root = notebook_path[:-len("/notebooks")]
+        else:
+            repo_root = "/".join(notebook_path.rstrip("/").split("/")[:-1])
+        
+        repo_data_path = f"{repo_root}/data"
+        if not repo_data_path.endswith("/"):
+            repo_data_path = f"{repo_data_path}/"
+        
+        attempted_paths.append(repo_data_path)
+        print(f"Checking for CSV files in Git repository: {repo_root}/data/")
 
         try:
-            entries = dbutils.fs.ls(path)
+            entries = dbutils.fs.ls(repo_data_path)
             csvs = [f for f in entries if f.name.endswith(".csv") and not f.isDir()]
             if csvs:
-                print(f"✓ Found CSV files in: {path}")
-                detected_path = path
-                break
+                print("✓ Found CSV files in Git repository data/ folder")
+                detected_path = repo_data_path
             else:
-                print(f"No CSV files found in: {path}")
+                print(f"No CSV files found in: {repo_data_path}")
         except Exception as e:
-            print(f"Not accessible: {path} - {e}")
+            print(f"Not accessible: {repo_data_path} - {e}")
+    except Exception as e:
+        print(f"Could not determine Git repository path: {e}")
+
+    # Locations 2, 3, 4: Workspace Files locations (if not found in Git repository)
+    if not detected_path:
+        current_user = spark.sql("SELECT current_user()").collect()[0][0]
+        print(f"Current user: {current_user}")
+
+        # Build candidate Workspace locations
+        candidate_locations = []
+
+        # Location 2: Check for genie conversation folders under .db_internal/genie/
+        genie_base = f"/Workspace/Users/{current_user}/.db_internal/genie"
+        try:
+            genie_entries = dbutils.fs.ls(genie_base)
+            for entry in genie_entries:
+                conv_id = entry.name.rstrip("/")
+                candidate_locations.append(f"/Workspace/Users/{current_user}/.db_internal/genie/{conv_id}/file_uploads/csv/")
+        except Exception as e:
+            pass
+
+        # Location 3: Check user file uploads
+        candidate_locations.append(f"/Workspace/Users/{current_user}/file_uploads/csv/")
+        # Location 4: Finally check Shared file uploads
+        candidate_locations.append("/Workspace/Shared/file_uploads/csv/")
+
+        # Remove duplicates while preserving order
+        deduped_candidates = []
+        for loc in candidate_locations:
+            if loc not in deduped_candidates:
+                deduped_candidates.append(loc)
+
+        for path in deduped_candidates:
+            if not path.endswith("/"):
+                path = f"{path}/"
+            attempted_paths.append(path)
+            print(f"Checking for CSV files in: {path}")
+
+            try:
+                entries = dbutils.fs.ls(path)
+                csvs = [f for f in entries if f.name.endswith(".csv") and not f.isDir()]
+                if csvs:
+                    print(f"✓ Found CSV files in: {path}")
+                    detected_path = path
+                    break
+                else:
+                    print(f"No CSV files found in: {path}")
+            except Exception as e:
+                print(f"Not accessible: {path} - {e}")
 
     if not detected_path:
         error_msg = (
